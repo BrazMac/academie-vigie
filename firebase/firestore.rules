@@ -1,0 +1,68 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+
+    function connecte() { return request.auth != null; }
+    function moi() { return get(/databases/$(db)/documents/users/$(request.auth.uid)).data; }
+    function classe(code) { return /databases/$(db)/documents/classes/$(code); }
+    function nomValide(d) { return d.nom is string && d.nom.size() <= 120; }
+    function progValide(d) { return d.prog is map && d.prog.size() <= 200; }
+
+    // Un document par élève : nom, e-mail, rôle, formule, classe et progression
+    match /users/{uid} {
+      allow get: if connecte() && (request.auth.uid == uid || resource.data.formateur_id == request.auth.uid);
+      allow list: if connecte() && resource.data.formateur_id == request.auth.uid;
+
+      // À l'inscription : rôle élève, aucune formule, aucune classe
+      allow create: if connecte() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['nom', 'email', 'role', 'formule', 'classe', 'formateur_id', 'prog', 'maj'])
+        && request.resource.data.role == 'eleve'
+        && request.resource.data.formule == null
+        && request.resource.data.classe == null
+        && request.resource.data.formateur_id == null
+        && nomValide(request.resource.data) && progValide(request.resource.data);
+
+      // L'élève ne peut changer que son nom, sa progression et sa classe (avec un vrai code)
+      allow update: if connecte() && request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nom', 'prog', 'maj', 'classe', 'formateur_id'])
+        && nomValide(request.resource.data) && progValide(request.resource.data)
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['classe', 'formateur_id'])
+            || (request.resource.data.classe is string
+                && exists(classe(request.resource.data.classe))
+                && request.resource.data.formateur_id == get(classe(request.resource.data.classe)).data.formateur_id));
+    }
+
+    // Une classe par code d'invitation (le code est l'identifiant du document)
+    match /classes/{code} {
+      allow get: if connecte();
+      allow list: if connecte() && resource.data.formateur_id == request.auth.uid;
+      allow create: if connecte()
+        && moi().role in ['formateur', 'admin']
+        && code.size() >= 8
+        && request.resource.data.keys().hasOnly(['nom', 'formateur_id', 'cree_le'])
+        && request.resource.data.formateur_id == request.auth.uid
+        && request.resource.data.nom is string && request.resource.data.nom.size() > 0 && request.resource.data.nom.size() <= 80;
+      allow delete: if connecte() && resource.data.formateur_id == request.auth.uid;
+    }
+
+    // Contenu payant : lisible avec une formule Premium ou Institution, ou par un formateur ; seul l'administrateur le publie
+    match /contenu/{id} {
+      allow read: if connecte() && (moi().formule in ['premium', 'institution'] || moi().role in ['formateur', 'admin']);
+      allow write: if connecte() && moi().role == 'admin';
+    }
+
+    // Corrigés : formateurs ; élèves sans classe avec une formule ; corrigés des modules libres pour tout compte sans classe
+    match /corriges/{id} {
+      allow read: if connecte() && (moi().role in ['formateur', 'admin']
+        || (moi().classe == null && (resource.data.r == 'libre'
+            || (resource.data.r == 'eleve' && moi().formule in ['premium', 'institution']))));
+      allow write: if connecte() && moi().role == 'admin';
+    }
+
+    // Fiches formateur : résumé du cours et déroulé de séance, réservés aux formateurs
+    match /fiches/{id} {
+      allow read: if connecte() && moi().role in ['formateur', 'admin'];
+      allow write: if connecte() && moi().role == 'admin';
+    }
+  }
+}

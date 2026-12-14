@@ -1,0 +1,6 @@
+{
+  // Site de l'Académie Vigie : Cloudflare sert le dossier public tel quel
+  "name": "academie-vigie",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./public" }
+}
